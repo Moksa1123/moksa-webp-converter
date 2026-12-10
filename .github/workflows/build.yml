@@ -1,5 +1,5 @@
 # 打包 Windows 與 macOS 版本
-# - 推送 v* 標籤（例如 v1.3.0）：打包、自我測試、建立 GitHub Release 並附上安裝檔
+# - 推送 v* 標籤（例如 v1.3.0）：打包、自我測試、建立 GitHub Release「草稿」並附上安裝檔
 # - 手動執行（Actions → build → Run workflow）：只打包與測試，檔案在該次執行的 Artifacts
 name: build
 
@@ -129,6 +129,58 @@ jobs:
           --collect-all tkinterdnd2
           --exclude-module numpy
           src/moksa_image_converter.py
+      - name: 補 Info.plist（版本號、最低系統版本、中文介面）
+        run: |
+          PL="dist/Moksa Web Image Converter.app/Contents/Info.plist"
+          V="${{ steps.ver.outputs.v }}"
+          for k in CFBundleShortVersionString CFBundleVersion; do
+            /usr/libexec/PlistBuddy -c "Set :$k $V" "$PL" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$k string $V" "$PL"
+          done
+          /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 11.0" "$PL" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 11.0" "$PL"
+          # 讓系統對話框（選檔、Yes/No、選單）顯示繁體中文
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleDevelopmentRegion" "$PL" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDevelopmentRegion string zh_TW" \
+            -c "Add :CFBundleLocalizations array" -c "Add :CFBundleLocalizations:0 string zh_TW" \
+            -c "Add :CFBundleAllowMixedLocalizations bool true" "$PL"
+          mkdir -p "dist/Moksa Web Image Converter.app/Contents/Resources/zh-Hant.lproj"
+          plutil -p "$PL"
+      - name: 簽章（Developer ID）
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          APP="dist/Moksa Web Image Converter.app"
+          if [ -z "$MAC_CERT_P12" ]; then
+            echo "沒有簽章憑證（Secrets 未設定），改用 ad-hoc 簽章"
+            codesign --force --deep -s - "$APP"
+            exit 0
+          fi
+          KC="$RUNNER_TEMP/sign.keychain-db"; KCPW=$(openssl rand -hex 16)
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          echo "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          curl -sfo "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KC" || true
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID="Developer ID Application: ChengChun Chang ($APPLE_TEAM_ID)"
+          security find-identity -v -p codesigning "$KC"
+          SIGN=(codesign --force --timestamp --options runtime --entitlements packaging/entitlements.plist -s "$ID")
+          # 由內而外：先簽裡面每個可執行檔與函式庫，最後簽整個 .app
+          find "$APP/Contents" -type f \( -name "*.dylib" -o -name "*.so" -o -perm -u+x \) -print0 |
+            while IFS= read -r -d '' f; do
+              if file -b "$f" | grep -q "Mach-O"; then "${SIGN[@]}" "$f"; fi
+            done
+          find "$APP/Contents" -depth -type d -name "*.framework" -print0 |
+            while IFS= read -r -d '' f; do "${SIGN[@]}" "$f"; done
+          "${SIGN[@]}" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          echo "SIGN_ID=$ID" >> "$GITHUB_ENV"
       - name: 自我測試（實際轉檔）
         run: |
           "dist/Moksa Web Image Converter.app/Contents/MacOS/Moksa Web Image Converter" --selftest "$PWD/selftest-out"
@@ -156,6 +208,31 @@ jobs:
           cp docs/使用說明_Mac.txt "dmg/使用說明.txt"
           hdiutil create -volname "Moksa Web Image Converter" -srcfolder dmg -ov -format UDZO \
             "MoksaWeb-ImageConverter-${{ steps.ver.outputs.v }}-mac-${{ matrix.arch }}.dmg"
+      - name: 公證（Apple notarization）
+        if: env.SIGN_ID != ''
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          DMG="MoksaWeb-ImageConverter-${{ steps.ver.outputs.v }}-mac-${{ matrix.arch }}.dmg"
+          codesign --force --timestamp -s "$SIGN_ID" "$DMG"
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          echo "$ASC_KEY_P8" | base64 --decode > "$KEY"
+          xcrun notarytool submit "$DMG" --key "$KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 30m --output-format json | tee notary.json
+          SUB=$(python3 -c "import json;print(json.load(open('notary.json'))['id'])")
+          xcrun notarytool log "$SUB" --key "$KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" notary-log.json || true
+          cat notary-log.json || true
+          rm -f "$KEY"
+          grep -q '"status" *: *"Accepted"' notary.json || { echo "公證沒通過"; exit 1; }
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl -a -t open --context context:primary-signature -vv "$DMG"
+          # 掛載 dmg，確認裡面的 App 也被 Gatekeeper 接受
+          MNT=$(hdiutil attach -nobrowse -readonly "$DMG" | awk -F'\t' '/Volumes/{print $NF}')
+          spctl -a -t exec -vv "$MNT/Moksa Web Image Converter.app"
+          hdiutil detach "$MNT"
       - uses: actions/upload-artifact@v7
         with:
           name: mac-${{ matrix.arch }}
@@ -188,7 +265,9 @@ jobs:
             cp "$f" "$(echo "$f" | sed -E 's/-[0-9]+\.[0-9]+\.[0-9]+-/-/')"
           done
           ls -la
+      # 先建草稿：Windows exe 要在 Windows 電腦用 Certum 補簽、上傳後才正式發布
       - uses: softprops/action-gh-release@v3
         with:
           files: out/*
           body_path: notes.md
+          draft: true

@@ -15,9 +15,10 @@
 - **某個客戶要專屬尺寸或命名**：給他一份 `presets.json`，Windows 放在 exe 旁邊，Mac 放在 `~/Library/Application Support/Moksa Web/`，不必重新打包。
 - **改品牌色或主題**：改 `scripts/prepare_assets.py` 的色碼 → 執行它（需 `pip install sv-ttk fonttools`）→ 發版。
 - **轉完變大**：原圖已經壓過時會發生，品質設 75～85，或勾「轉完比原檔大就不保留」。
-- **Mac 打不開**：沒有 Apple 簽章，照 `docs/使用說明_Mac.txt` 放行。要免除這一步需申請 Apple Developer（每年 99 美元），在 workflow 加簽章與公證。
+- **Mac 打不開**：v1.6.5 起有 Developer ID 簽章與 Apple 公證；更早的版本照 `docs/使用說明_Mac.txt` 放行。
+- **CI 公證失敗**：看「公證」步驟印出的 notary-log.json；憑證到期（2028-01-09）或 API 金鑰撤銷時要更新 Secrets。
 - **zip 解出來中文檔名亂碼**：zip 的檔名是 UTF-8 並設了 bit 11（標準做法）。檔案總管、7-Zip、tar、Expand-Archive 都正確；Git Bash 附的舊版 `unzip` 會亂碼。
 
 ## 可以再做的
-- Mac 版簽章與公證、Windows 安裝程式
+- Windows 安裝程式
 - 手機直式 1080×1350 專用用途、Slider 多張批次、自訂後綴命名

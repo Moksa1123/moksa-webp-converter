@@ -55,7 +55,7 @@ IS_MAC = sys.platform == "darwin"
 
 APP_NAME = "Moksa Web"
 APP_TITLE = "Moksa Web WebP 圖片轉換工具"
-APP_VERSION = "1.6.4"
+APP_VERSION = "1.6.5"
 APP_URL = "https://moksaweb.com/"
 APP_ABOUT = ("台中的網站工程工作室。WordPress、WooCommerce、LINE 整合、n8n 與 AI 自動化、客製 ERP——"
              "從規劃、開發到上線維運，一個窗口負責到底。")
@@ -1187,6 +1187,19 @@ class App(RootBase):
     def _build_empty(self, left):
         k = self.k
         c = self.view_empty = tk.Canvas(left, bg=PAPER, highlightthickness=0)
+        self._empty_box = None
+        self._make_empty_box()
+        self._empty_hot = False
+        self._empty_size = None
+        c.bind("<Configure>", lambda e: self._draw_empty())
+
+    def _make_empty_box(self):
+        """拖放區中間的圖示、標題、按鈕與三步驟提示（放在 Canvas 裡）"""
+        k = self.k
+        c = self.view_empty
+        if self._empty_box is not None:
+            c.delete(self._empty_win)
+            self._empty_box.destroy()
         box = tk.Frame(c, bg=CARD)
         d = int(84 * k)
         ic = Image.new("RGBA", (d, d), (0, 0, 0, 0))
@@ -1217,10 +1230,8 @@ class App(RootBase):
             f.pack(side="left", padx=int(16 * k))
             tk.Label(f, text=t, bg=CARD, fg=INK, font=(UI_FONT, fs(10), "bold")).pack(anchor="w")
             tk.Label(f, text=d_, bg=CARD, fg=MUTED, font=(UI_FONT, fs(9))).pack(anchor="w")
-        self._empty_win = c.create_window(0, 0, window=box)
-        self._empty_hot = False
-        self._empty_size = None
-        c.bind("<Configure>", lambda e: self._draw_empty())
+        self._empty_box = box
+        self._empty_win = c.create_window(c.winfo_width() // 2, c.winfo_height() // 2, window=box)
 
     def _draw_empty(self, force=False):
         c = self.view_empty
@@ -1253,6 +1264,22 @@ class App(RootBase):
             self.empty_tips.pack_forget()
         elif not narrow and not self.empty_tips.winfo_manager():
             self.empty_tips.pack(pady=(int(28 * k), 0))
+
+    def _remap_empty(self, tries=0):
+        """清單清空、切回拖放區時呼叫。
+        macOS 的 Tk 8.6 把 Canvas 重新 pack 回來時，不會重新顯示 create_window 嵌入的元件
+        （按鈕、文字全部不見，只剩空白），要等切換視窗或改大小才出現；
+        隱藏再顯示、重新 pack 都沒用，只有重新建立元件才會畫出來。"""
+        c = self.view_empty
+        if not c.winfo_manager():  # 已經又加了圖，不用處理
+            return
+        c.update_idletasks()
+        if not c.winfo_ismapped():  # 還沒排版完（或視窗縮到 Dock），稍後再試，最多 2 秒
+            if tries < 40:
+                self.after(50, self._remap_empty, tries + 1)
+            return
+        self._make_empty_box()
+        self._draw_empty(force=True)
 
     def _build_loaded(self, left):
         k = self.k
@@ -1878,9 +1905,12 @@ class App(RootBase):
             self.view_empty.pack_forget()
             self.view_list.pack(fill="both", expand=True)
         else:
+            was_list = self.view_list.winfo_manager()
             self.view_list.pack_forget()
             self.view_empty.pack(fill="both", expand=True)
             self._pv_ratio = None
+            if was_list:
+                self.after_idle(self._remap_empty)
         total = sum(p.stat().st_size for p in self.files if p.exists())
         self.lbl_count.configure(text=f"{len(self.files)} 張 · 原始 {human(total)}")
         self._update_summary()
@@ -3169,6 +3199,15 @@ def uitest(out_dir: str, screen: str = "") -> int:
             lines.append(f"注意 檢查更新被 GitHub 限流：{res['error']}")
         else:
             check("連線檢查更新（HTTPS）", False, res["error"])
+        # 清空清單後回到拖放區（v1.6.4 在 Mac 上會只剩空白框）
+        app.clear_files()
+        app.after(800, step5)
+
+    def step5():
+        app.update()
+        check("清空清單後：顯示拖放區", app.view_empty.winfo_ismapped() and not app.view_list.winfo_ismapped())
+        check("清空清單後：「加入檔案」大按鈕看得到", visible(app.btn_empty_add))
+        shot(f"11-清空後{tag}.png")
         app.after(100, app.destroy)
 
     app.attributes("-topmost", True)  # 截圖時不被其他視窗擋住

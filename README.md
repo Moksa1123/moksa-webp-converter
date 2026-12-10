@@ -18,7 +18,7 @@ Moksa Web 的免安裝圖片轉換工具，支援 Windows 與 macOS（Apple 晶�
 - **Windows**：下載 `…-windows.exe`，點兩下就能用（免安裝）。也可以下載 `…-windows.zip`（內含中文檔名的 exe 與使用說明），按右鍵「解壓縮全部」後點兩下 `MoksaWeb-WebP轉換工具.exe`。
   Releases 的 Windows 版有數位簽章（發行者 Open Source Developer Cheng Chun Chang），開著「智慧型應用程式控制」的 Windows 11 也能打開；新版剛發布時偶爾仍會跳「Windows 已保護您的電腦」，按「其他資訊」→「仍要執行」即可。
 - **Mac**：Apple 晶片下載 `…-mac-arm64.dmg`，Intel 下載 `…-mac-x86_64.dmg`。打開後把 App 拖進「應用程式」。
-  第一次開啟：macOS 14 以前「按右鍵 → 打開」；macOS 15 以後到「系統設定 → 隱私權與安全性」按「仍要打開」。
+  Mac 版有 Apple Developer ID 簽章並通過公證，第一次開啟只會問一次「確定要打開嗎？」，按「打開」即可。
 
 第一次開啟會出現**新手導覽**，一步一步帶你走完；之後可以從右上角「新手導覽」再看一次。
 
@@ -104,12 +104,13 @@ python src/moksa_image_converter.py --uitest out --screen 1366x768   # 模擬小
 
 1. 修改 `src/moksa_image_converter.py` 的 `APP_VERSION`、`packaging/version_info.txt` 的版本、`docs/使用說明_Windows.txt` 與 `docs/使用說明_Mac.txt` 的標題（兩份共用的段落要一起改）、`CHANGELOG.md`。
 2. 推送標籤：`git tag v1.4.1 && git push origin v1.4.1`
-3. GitHub Actions 會打包、執行自我測試，並建立 Release，附上：
+3. GitHub Actions 會打包、執行自我測試，並建立 Release **草稿**，附上：
    - `MoksaWeb-ImageConverter-<版本>-windows.zip`（內含 `MoksaWeb-WebP轉換工具.exe` 與使用說明）
    - `MoksaWeb-ImageConverter-<版本>-mac-arm64.dmg`（Apple 晶片）
    - `MoksaWeb-ImageConverter-<版本>-mac-x86_64.dmg`（Intel，GitHub 有提供此主機時才會產生）
+4. 在 Windows 電腦替草稿裡的 Windows exe／zip 補上 Certum 簽章並上傳覆蓋，再把草稿正式發布（客戶的檢查更新只看得到正式發布的版本）。
 
-Mac 版未做 Apple 簽章與公證，第一次開啟要放行：macOS 14 以前「按右鍵 → 打開」；macOS 15 以後到「系統設定 → 隱私權與安全性」按「仍要打開」（詳見 `docs/使用說明_Mac.txt`）。
+Mac 版用 Developer ID（ChengChun Chang，Team K9HXFUZ2AF）簽章並經 Apple 公證，dmg 已附上公證票據（staple）。簽章與公證需要的 GitHub Secrets：`MAC_CERT_P12`、`MAC_CERT_PASSWORD`、`APPLE_TEAM_ID`、`ASC_KEY_P8`、`ASC_KEY_ID`、`ASC_ISSUER_ID`；沒設定時自動改回 ad-hoc 簽章。憑證 2028/01/09 到期，到期前要重新申請並更新 Secrets。
 
 ## 下載
 
